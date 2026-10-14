@@ -41,10 +41,10 @@ jobs:
           echo "Décalage horaire de Paris : $offset → lancement : $run"
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.gate.outputs.run == 'true'
 
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@v6
         id: pages
         if: steps.gate.outputs.run == 'true'
 
@@ -62,7 +62,7 @@ jobs:
           FORCE_BASE: ${{ inputs.force_base && '1' || '' }}
         run: python3 build.py "$RUNNER_TEMP/products.csv.gz" site
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         if: steps.gate.outputs.run == 'true'
         with:
           path: site
@@ -87,5 +87,5 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/deploy-pages@v4
+      - uses: actions/deploy-pages@v5
         id: deployment
