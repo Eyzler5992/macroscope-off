@@ -1,0 +1,91 @@
+name: Copie Open Food Facts
+
+on:
+  schedule:
+    # GitHub ne connaît que l'heure UTC : minuit à Paris = 22 h UTC l'été, 23 h UTC l'hiver.
+    # Les deux sont programmés, l'étape « Minuit à Paris ? » garde le bon.
+    - cron: '0 22 * * *'
+    - cron: '0 23 * * *'
+  workflow_dispatch:
+    inputs:
+      force_base:
+        description: Reconstruire la base complète
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+    steps:
+      - name: Minuit à Paris ?
+        id: gate
+        run: |
+          offset=$(TZ=Europe/Paris date +%z)
+          run=true
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            if [ "${{ github.event.schedule }}" = "0 22 * * *" ] && [ "$offset" != "+0200" ]; then run=false; fi
+            if [ "${{ github.event.schedule }}" = "0 23 * * *" ] && [ "$offset" != "+0100" ]; then run=false; fi
+          fi
+          echo "Décalage horaire de Paris : $offset → lancement : $run"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.run == 'true'
+
+      - uses: actions/configure-pages@v5
+        id: pages
+        if: steps.gate.outputs.run == 'true'
+
+      - name: Télécharger l'export Open Food Facts
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          curl -fL --retry 5 --retry-delay 60 --retry-all-errors -o "$RUNNER_TEMP/products.csv.gz" \
+            https://static.openfoodfacts.org/data/en.openfoodfacts.org.products.csv.gz
+          ls -lh "$RUNNER_TEMP/products.csv.gz"
+
+      - name: Construire la copie allégée
+        if: steps.gate.outputs.run == 'true'
+        env:
+          PAGES_URL: ${{ steps.pages.outputs.base_url }}
+          FORCE_BASE: ${{ inputs.force_base && '1' || '' }}
+        run: python3 build.py "$RUNNER_TEMP/products.csv.gz" site
+
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.gate.outputs.run == 'true'
+        with:
+          path: site
+
+      # GitHub met en pause les tâches programmées d'un dépôt sans activité depuis 60 jours.
+      - name: Garder le robot actif
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          last=$(git log -1 --format=%ct)
+          if [ $(( $(date +%s) - last )) -gt $(( 45 * 86400 )) ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "Maintien du robot quotidien"
+            git push
+          fi
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
